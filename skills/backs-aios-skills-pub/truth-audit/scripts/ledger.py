@@ -10,9 +10,10 @@ outside copy of the head hash (in a receipt or a commit) can tell. STATUS.md is
 regenerated from the log, never edited.
 
   python ledger.py add --id SVC-03 --sev P1 --title "..." --evidence "..." \\
-                       --fix-seam "..." --proof "..." [--confidence med] [--task 1A] --by coordinator
+                       [--root-cause "..."] --fix-seam "..." --proof "..." \\
+                       [--confidence med] [--task 1A] --by coordinator
   python ledger.py import-lane lanes/SVC_SERVICE.md --by ledger-keeper
-  python ledger.py amend SVC-03 --by ledger-keeper --evidence "recounted: ..." --note "why"
+  python ledger.py amend SVC-03 --by ledger-keeper --root-cause "probe proved ..." --note "why"
   python ledger.py status SVC-03 PLANNED  --by coordinator --task 1A
   python ledger.py status SVC-03 IN-BUILD --by coordinator --builder ball-1A-builder
   python ledger.py status SVC-03 PROVEN   --by reader --evidence "watchdog row ..."
@@ -25,7 +26,7 @@ regenerated from the log, never edited.
 The ledger path is --ledger, else $TRUTH_AUDIT_LEDGER, else ./ledger.jsonl.
 
 Rules (enforced on every write AND replayed over the whole log by `check`):
-  - ids are unique; an id is added once; later changes to its evidence are `amend` events
+  - ids are unique; an id is added once; later evidence or root-cause corrections are `amend` events
   - every entry has evidence, a fix seam and a proof of done
   - status moves one step at a time: OPEN -> PLANNED -> IN-BUILD -> PROVEN -> CLOSED;
     ADJUDICATED-NOT-A-BUG may end any open entry and needs evidence; terminal is terminal
@@ -55,7 +56,8 @@ CONFIDENCE = ("high", "med", "low")
 GENESIS = "genesis"
 ID_PATTERN = r"[A-Z][A-Z0-9]*(?:-[A-Za-z0-9]+)+"
 ID_RE = re.compile(rf"^{ID_PATTERN}$")
-AMENDABLE = ("evidence", "fix_seam", "proof")
+REQUIRED_FINDING_FIELDS = ("evidence", "fix_seam", "proof")
+AMENDABLE = REQUIRED_FINDING_FIELDS + ("root_cause",)
 
 
 class LedgerError(Exception):
@@ -136,7 +138,7 @@ def apply(entries: dict[str, dict], ev: dict) -> str | None:
             return f"{eid}: severity must be one of {', '.join(SEVERITIES)}"
         if ev.get("confidence") not in CONFIDENCE:
             return f"{eid}: confidence must be one of {', '.join(CONFIDENCE)}"
-        for field in AMENDABLE:
+        for field in REQUIRED_FINDING_FIELDS:
             if not _norm(ev.get(field)):
                 return f"{eid}: {field} is required"
         entries[eid] = {**ev, "status": "OPEN", "history": [("OPEN", ev.get("by") or "unattributed")]}
@@ -161,7 +163,8 @@ def apply(entries: dict[str, dict], ev: dict) -> str | None:
     if kind == "amend":
         changes = {f: ev[f] for f in AMENDABLE if _norm(ev.get(f))}
         if not changes:
-            return f"{eid}: amend needs at least one of --evidence, --fix-seam, --proof"
+            flags = ", ".join(f"--{field.replace('_', '-')}" for field in AMENDABLE)
+            return f"{eid}: amend needs at least one of {flags}"
         e.update(changes)
         e["history"].append(("AMEND", by))
         return None
@@ -316,10 +319,15 @@ def parse_lane(text: str) -> list[dict]:
             "id": m.group(1), "sev": m.group(2), "title": m.group(3).strip(),
             "surface": fields.get("surface", ""), "evidence": fields.get("evidence", ""),
             "root_cause": fields.get("root cause", ""),
+            "surface_explicit": bool(_norm(fields.get("surface"))),
+            # A blank legacy line is omission, not a request to erase a known cause.
+            "root_cause_explicit": bool(_norm(fields.get("root cause"))),
             # A positive finding has nothing to fix; it still needs its evidence.
             "fix_seam": fields.get("fix seam", "") or ("none (adjudicated not a bug)" if adjudicated else ""),
             "proof": fields.get("proof of done", "") or ("re-run the evidence command" if adjudicated else ""),
             "confidence": conf.group(1).lower() if conf else "med",
+            "confidence_explicit": conf is not None,
+            "status_explicit": bool(_norm(status)),
             "adjudicated": adjudicated,
         })
     return out
@@ -330,6 +338,7 @@ def parse_lane(text: str) -> list[dict]:
 def cmd_add(a: argparse.Namespace) -> int:
     rc = _write(a.path, {"kind": "add", "id": a.id, "lane": a.lane or a.id.split("-")[0],
                          "sev": a.sev, "title": a.title, "evidence": a.evidence,
+                         "root_cause": a.root_cause,
                          "fix_seam": a.fix_seam, "proof": a.proof, "confidence": a.confidence,
                          "task": a.task, "by": a.by})
     if rc == 0:
@@ -356,19 +365,60 @@ def cmd_import_lane(a: argparse.Namespace) -> int:
         seen.add(f["id"])
         if f["id"] in entries:
             e = entries[f["id"]]
-            changed = [k for k in AMENDABLE if _norm(f[k]) != _norm(e.get(k))]
-            if changed:
+            changed = [k for k in REQUIRED_FINDING_FIELDS if _norm(f[k]) != _norm(e.get(k))]
+            if f["root_cause_explicit"] and _norm(f["root_cause"]) != _norm(e.get("root_cause")):
+                changed.append("root_cause")
+            immutable_changed = [
+                field for field in ("title", "sev")
+                if _norm(f[field]) != _norm(e.get(field))
+            ]
+            if f["surface_explicit"] and _norm(f["surface"]) != _norm(e.get("surface")):
+                immutable_changed.append("surface")
+            if f["confidence_explicit"] and f["confidence"] != e.get("confidence"):
+                immutable_changed.append("confidence")
+            current_adjudicated = e["status"] == ADJUDICATED
+            adjudication_changed = f["status_explicit"] and f["adjudicated"] != current_adjudicated
+            if changed or immutable_changed or adjudication_changed:
                 # Print the exact normalized values (whitespace collapsed, as compared), so an
                 # amend carrying them verbatim matches on the next import.
-                lines = [f"refused {f['id']}: the lane's {', '.join(changed)} differs from the ledger. "
-                         f"Run `ledger.py amend {f['id']} --by <you>` with these exact values:"]
-                lines += [f"  --{k.replace('_', '-')}: {_norm(f[k])}" for k in changed]
+                lines = []
+                if changed:
+                    if e["status"] in TERMINAL:
+                        lines.append(
+                            f"refused {f['id']}: the lane's {', '.join(changed)} differs from the ledger. "
+                            "The ledger entry is terminal; preserve it and add a linked successor finding."
+                        )
+                    else:
+                        lines.append(f"refused {f['id']}: the lane's {', '.join(changed)} differs from the ledger. "
+                                     f"Run `ledger.py amend {f['id']} --by <you>` with these exact values:")
+                        lines += [f"  --{k.replace('_', '-')}: {_norm(f[k])}" for k in changed]
+                if immutable_changed:
+                    lines.append(
+                        f"refused {f['id']}: immutable finding fields differ: "
+                        f"{', '.join(immutable_changed)}; preserve this finding and add a linked successor ID."
+                    )
+                if adjudication_changed:
+                    if e["status"] in TERMINAL:
+                        lines.append(
+                            f"refused {f['id']}: the ledger is terminal {e['status']}; "
+                            "preserve it and add a linked successor finding."
+                        )
+                    elif f["adjudicated"]:
+                        lines.append(
+                            f"refused {f['id']}: the lane is {ADJUDICATED} but the ledger is {e['status']}; "
+                            f"use `ledger.py status {f['id']} {ADJUDICATED} --by <you> --evidence <evidence>`."
+                        )
+                    else:
+                        lines.append(
+                            f"refused {f['id']}: the ledger is terminal {ADJUDICATED}; "
+                            "preserve it and add a linked successor finding."
+                        )
                 print("\n".join(lines), file=sys.stderr)
                 refused += 1
             else:
                 skipped += 1
             continue
-        missing = [k for k in AMENDABLE if not f[k]]
+        missing = [k for k in REQUIRED_FINDING_FIELDS if not f[k]]
         if missing:
             print(f"refused {f['id']}: missing {', '.join(missing)}", file=sys.stderr)
             refused += 1
@@ -395,11 +445,32 @@ def cmd_import_lane(a: argparse.Namespace) -> int:
 
 
 def cmd_amend(a: argparse.Namespace) -> int:
-    rc = _write(a.path, {"kind": "amend", "id": a.id, "by": a.by, "evidence": a.evidence,
-                         "fix_seam": a.fix_seam, "proof": a.proof, "note": a.note})
-    if rc == 0:
-        print(f"{a.id}: amended")
-    return rc
+    event = {"kind": "amend", "id": a.id, "by": a.by, "evidence": a.evidence,
+             "root_cause": a.root_cause, "fix_seam": a.fix_seam,
+             "proof": a.proof, "note": a.note}
+    events = read_events(a.path)
+    entries, problems = fold(events)
+    current = entries.get(a.id, {})
+    submitted = {field: _norm(event.get(field)) for field in AMENDABLE if _norm(event.get(field))}
+    same_current = bool(submitted) and all(_norm(current.get(field)) == value
+                                           for field, value in submitted.items())
+    matching_event = any(
+        ev.get("kind") == "amend" and ev.get("id") == a.id
+        and _norm(ev.get("by")) == _norm(a.by) and _norm(ev.get("note")) == _norm(a.note)
+        and all(_norm(ev.get(field)) == _norm(event.get(field)) for field in AMENDABLE)
+        for ev in events
+    )
+    validation_entries, _ = fold(events)
+    reason = apply(validation_entries, dict(event))
+    if reason:
+        print(f"refused: {reason}", file=sys.stderr)
+        return 1
+    if not problems and same_current and matching_event:
+        print(f"{a.id}: amendment unchanged")
+        return 0
+    append(a.path, event)
+    print(f"{a.id}: amended")
+    return 0
 
 
 def cmd_status(a: argparse.Namespace) -> int:
@@ -476,6 +547,7 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--sev", required=True, choices=SEVERITIES)
     s.add_argument("--title", required=True)
     s.add_argument("--evidence", required=True)
+    s.add_argument("--root-cause", dest="root_cause", default="")
     s.add_argument("--fix-seam", dest="fix_seam", required=True)
     s.add_argument("--proof", required=True)
     s.add_argument("--confidence", default="med", choices=CONFIDENCE)
@@ -493,10 +565,11 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--builder", default="", help="required for IN-BUILD: the id of whoever builds the fix")
     s.set_defaults(fn=cmd_status)
 
-    s = sub.add_parser("amend", help="append an update to an entry's evidence, fix seam or proof")
+    s = sub.add_parser("amend", help="append an update to an entry's evidence, root cause, fix seam or proof")
     s.add_argument("id")
     s.add_argument("--by", required=True)
     s.add_argument("--evidence", default="")
+    s.add_argument("--root-cause", dest="root_cause", default="")
     s.add_argument("--fix-seam", dest="fix_seam", default="")
     s.add_argument("--proof", default="")
     s.add_argument("--note", default="")
