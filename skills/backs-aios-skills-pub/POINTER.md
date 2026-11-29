@@ -1,9 +1,9 @@
 # Source of this vendored pack
 
 - Source repository: https://github.com/Tcuzzo/backs-aios-skills
-- Source commit: 712a2539991821b201b2f662975ffeeca42bff6f
-- Source repository tree: 36c11134018412edfe9354f64c57faf882d2800a
-- Source `skills/` tree: af862506d35030d94216ecd7af047a9af9ac727c
+- Source commit: a9dc4c7c3f34a8100e40577be0241ab6b84537c3
+- Source repository tree: 55f3b55ca7bd15543561750728ea54e9aec084ba
+- Source `skills/` tree: 5875dca6ababa2968e7509737e837e07c8d4e413
 - Vendored path: `skills/` at that commit, with the standalone adaptations
   documented in `VENDORED.md`; the full vendor is not byte-identical upstream.
 - Local-only addition: `hive-clone-boot/` (not in the source repository).

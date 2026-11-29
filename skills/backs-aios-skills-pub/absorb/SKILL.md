@@ -61,7 +61,11 @@ review or diagnosis does not authorize native edits or delivery.
 5. **Write the re-engineering spec.** The seams to build, the bloat you are dropping
    (recorded loudly, never silently), and one failing contract test per capability
    that asserts a real side-effect — a file, a database row, real output. Mock only a
-   paid external API's transport, never the logic.
+   paid external API's transport, never the logic. For an MCP, SDK, skill, program,
+   harness, agent, bot, or model extension, fill the shared
+   [extension contract](references/extension-contract.md). It is a transient design
+   and acceptance packet, not another capability registry, runtime, or state ledger;
+   each field points to the existing owner that will consume it.
 6. **Native integration.** Apply [red-first](../red-first/SKILL.md): observe a real
    failure and seal the contract before the minimal fix at the owning seam. Keep
    the original test file unchanged. Scope the repository's actual lint,
