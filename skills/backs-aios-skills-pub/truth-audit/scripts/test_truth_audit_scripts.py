@@ -554,6 +554,132 @@ class LedgerRound4Test(LedgerTest):
         self.assertEqual(1, self.run_ledger("check"))
 
 
+class LedgerRootCauseReleaseTest(LedgerTest):
+    """Root-cause evidence stays attributable without breaking legacy intake."""
+
+    def lane(self, root_cause: str = "", status: str = "OPEN") -> pathlib.Path:
+        path = self.dir / "ROOT_CAUSE.md"
+        cause = f"- root cause: {root_cause}\n" if root_cause else ""
+        path.write_text(
+            "### RC-01 · P1 · receipt absent\n"
+            f"- status: {status}\n"
+            "- surface: CLI\n"
+            "- evidence: receipt absent\n"
+            f"{cause}"
+            "- fix seam: parser\n"
+            "- proof of done: receipt observed\n",
+            encoding="utf-8",
+        )
+        return path
+
+    def test_unknown_cause_intake_and_true_replay_are_byte_stable(self) -> None:
+        lane = self.lane()
+        self.assertEqual(0, self.run_ledger("import-lane", str(lane), "--by", "keeper"))
+        before = (self.path.read_bytes(), ledger.head_path(self.path).read_bytes())
+        self.assertEqual(0, self.run_ledger("import-lane", str(lane), "--by", "keeper"))
+        self.assertEqual(before, (self.path.read_bytes(), ledger.head_path(self.path).read_bytes()))
+        entries, problems = ledger.fold(ledger.read_events(self.path))
+        self.assertEqual([], problems)
+        self.assertEqual("", entries["RC-01"].get("root_cause", ""))
+
+    def test_changed_cause_requires_amend_then_replays_and_checks(self) -> None:
+        lane = self.lane("unconfirmed timeout")
+        self.assertEqual(0, self.run_ledger("import-lane", str(lane), "--by", "keeper"))
+        lane = self.lane("verified missing field")
+        self.assertEqual(1, self.run_ledger("import-lane", str(lane), "--by", "keeper"))
+        self.assertEqual(
+            0,
+            self.run_ledger(
+                "amend", "RC-01", "--by", "investigator",
+                "--root-cause", "verified missing field", "--note", "decisive parser probe",
+            ),
+        )
+        self.assertEqual(0, self.run_ledger("import-lane", str(lane), "--by", "keeper"))
+        entries, problems = ledger.fold(ledger.read_events(self.path))
+        self.assertEqual([], problems)
+        self.assertEqual("verified missing field", entries["RC-01"]["root_cause"])
+        self.assertEqual(0, self.run_ledger("check"))
+
+    def test_equivalent_cause_whitespace_is_an_unchanged_replay(self) -> None:
+        lane = self.lane("verified missing field")
+        self.assertEqual(0, self.run_ledger("import-lane", str(lane), "--by", "keeper"))
+        before = self.path.read_bytes()
+        lane.write_text(lane.read_text(encoding="utf-8").replace(
+            "verified missing field", "  verified   missing   field  "), encoding="utf-8")
+        self.assertEqual(0, self.run_ledger("import-lane", str(lane), "--by", "keeper"))
+        self.assertEqual(before, self.path.read_bytes())
+
+    def test_omitted_legacy_metadata_does_not_erase_current_values(self) -> None:
+        lane = self.lane("verified missing field")
+        lane.write_text(lane.read_text(encoding="utf-8").replace(
+            "- status: OPEN", "- status: OPEN · confidence: high"), encoding="utf-8")
+        self.assertEqual(0, self.run_ledger("import-lane", str(lane), "--by", "keeper"))
+        before = (self.path.read_bytes(), ledger.head_path(self.path).read_bytes())
+        lane.write_text(lane.read_text(encoding="utf-8")
+                        .replace("- status: OPEN · confidence: high\n", "")
+                        .replace("- surface: CLI\n", "")
+                        .replace("- root cause: verified missing field\n", ""), encoding="utf-8")
+        self.assertEqual(0, self.run_ledger("import-lane", str(lane), "--by", "keeper"))
+        self.assertEqual(before, (self.path.read_bytes(), ledger.head_path(self.path).read_bytes()))
+
+    def test_surface_and_identity_metadata_changes_require_a_successor(self) -> None:
+        import contextlib
+        import io
+        lane = self.lane("verified missing field")
+        lane.write_text(lane.read_text(encoding="utf-8").replace(
+            "- status: OPEN", "- status: OPEN · confidence: high"), encoding="utf-8")
+        self.assertEqual(0, self.run_ledger("import-lane", str(lane), "--by", "keeper"))
+        before = (self.path.read_bytes(), ledger.head_path(self.path).read_bytes())
+        changed = lane.read_text(encoding="utf-8")
+        changed = changed.replace("### RC-01 · P1 · receipt absent", "### RC-01 · P2 · renamed claim")
+        changed = changed.replace("- status: OPEN · confidence: high", "- status: OPEN · confidence: low")
+        changed = changed.replace("- surface: CLI", "- surface: live worker")
+        lane.write_text(changed, encoding="utf-8")
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            self.assertEqual(1, self.run_ledger("import-lane", str(lane), "--by", "keeper"))
+        for field in ("title", "sev", "surface", "confidence", "linked successor"):
+            self.assertIn(field, err.getvalue())
+        self.assertEqual(before, (self.path.read_bytes(), ledger.head_path(self.path).read_bytes()))
+
+    def test_adjudication_change_is_not_reported_unchanged(self) -> None:
+        lane = self.lane("verified missing field")
+        self.assertEqual(0, self.run_ledger("import-lane", str(lane), "--by", "keeper"))
+        lane = self.lane("verified missing field", "ADJUDICATED-NOT-A-BUG")
+        self.assertEqual(1, self.run_ledger("import-lane", str(lane), "--by", "keeper"))
+        entries, problems = ledger.fold(ledger.read_events(self.path))
+        self.assertEqual([], problems)
+        self.assertEqual("OPEN", entries["RC-01"]["status"])
+
+    def test_terminal_cause_conflict_preserves_history_and_names_successor(self) -> None:
+        import contextlib
+        import io
+        lane = self.lane("claim disproved", "ADJUDICATED-NOT-A-BUG")
+        self.assertEqual(0, self.run_ledger("import-lane", str(lane), "--by", "keeper"))
+        before = (self.path.read_bytes(), ledger.head_path(self.path).read_bytes())
+        lane = self.lane("new conflicting observation", "ADJUDICATED-NOT-A-BUG")
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            self.assertEqual(1, self.run_ledger("import-lane", str(lane), "--by", "keeper"))
+        self.assertIn("linked successor", err.getvalue())
+        self.assertEqual(before, (self.path.read_bytes(), ledger.head_path(self.path).read_bytes()))
+
+    def test_direct_add_can_capture_or_omit_a_cause(self) -> None:
+        self.assertEqual(0, self.add())
+        self.assertEqual(
+            0,
+            self.run_ledger(
+                "add", "--id", "SVC-10", "--sev", "P2", "--title", "known",
+                "--evidence", "cmd -> out", "--root-cause", "bad field",
+                "--fix-seam", "x.py", "--proof", "observed", "--by", "coordinator",
+            ),
+        )
+        entries, problems = ledger.fold(ledger.read_events(self.path))
+        self.assertEqual([], problems)
+        self.assertEqual("", entries["SVC-09"].get("root_cause", ""))
+        self.assertEqual("bad field", entries["SVC-10"]["root_cause"])
+
+
 class ScopeRound4Test(unittest.TestCase):
     # 1. one repo-key rule for both modes
     def plan(self, a: str, b: str) -> str:

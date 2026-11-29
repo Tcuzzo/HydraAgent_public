@@ -19,6 +19,11 @@ bodies, and evidence already established by the caller; refresh only what change
 Direct invocation establishes missing context once. Load the invariant floor and
 required understanding gates when not already available; use wayfinder only for
 an unresolved route. Do not restart the outer build play for a repair finding.
+Route each material finding through
+[root-cause-first](../root-cause-first/SKILL.md) once inside this task. Preserve
+its stable finding ID, evidence locator or digest, owner, acceptance surface,
+revision or deployment identity, and next check in the existing task packet; a
+retry, model change, or prose rephrase is not a new finding.
 
 [bounded-loops](../bounded-loops/SKILL.md) owns the shared deadline and remaining
 attempt/round allowances. Preserve `mission_id`, `task_mode`, pinned `base_sha`,
@@ -31,11 +36,16 @@ return evidence without edits or promotion; build actions require that task scop
 1. **Ground the affected path.** Check the rules and the project's current source,
    caller contracts, and existing checks. Reuse current, relevant evidence instead
    of repeating a whole-repository audit.
-2. **Reproduce on live truth.** See the failure yourself, on the real path the human
-   uses — not a proxy probe, not the bug report's word for it. No reproduction, no fix.
+2. **Reproduce on live truth.** See the failure yourself on the real path the human
+   uses. When that path is unavailable, a captured replay or bounded fixture may
+   establish source behavior if it traces the observed failure through the actual
+   caller to its owner; record the live condition as still open. No evidenced
+   reproduction, no fix.
 3. **Red contract test.** Write a failing test that captures the defect, and commit it
    before the fix. Prove it is actually red. The fix makes it green; the fix never edits
-   the test. See [red-first](../red-first/SKILL.md).
+   the test. When an intended contract changes, preserve the historical seal and add
+   a separately identified successor fixture. Run the complete installed successor
+   fixture set together. See [red-first](../red-first/SKILL.md).
 4. **Fix the CLASS at the seam** — not a point patch per symptom. The full formula
    lives in [seam-engineering](../seam-engineering/SKILL.md).
 5. **Run scoped checks.** Use [sniper-testing](../sniper-testing/SKILL.md) to derive
@@ -63,6 +73,9 @@ return evidence without edits or promotion; build actions require that task scop
    delivery procedure. Check behavior on the human's actual surface (the UI they
    use or command they run) and record the exact candidate/installed revision.
    Local tests and upstream static evidence do not establish live delivery.
+   Investigation, a bounded fixture, and source-only review may advance their named
+   outcomes while live access is unavailable; they never close the separate live
+   acceptance condition.
    Close every finding the loop surfaced on this seam — or record an explicit,
    evidenced "not a bug" verdict per finding. "Fixed the big one, deferred the rest"
    never lands.

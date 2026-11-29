@@ -27,11 +27,16 @@ Two laws govern everything below:
 
 1. **Read the error.** State the symptom in one precise sentence. Read the
    actual message, not what you expect it to say. Name the blast radius: what
-   depends on the thing you suspect?
+   depends on the thing you suspect? Apply this method to every concrete defect
+   or disputed claim. Keep its stable finding ID and record the actual producer
+   and consumer, evidence locator, owner, and next discriminating check. An
+   unknown cause is honest intake only when it names the missing observation
+   and the next probe.
 2. **Reproduce.** Make the failure happen on demand — live, or in a failing
-   test. **Time it.** A "failure" that returns in milliseconds when real work
-   takes seconds is an early swallowed exception, not real work failing. The
-   timing gap is itself a clue.
+   test. A captured replay or isolated decisive probe may establish source
+   behavior when live access is unavailable; keep live acceptance separately
+   open. **Time it, but do not diagnose from timing alone.** A fast failure may
+   be validation, cache, refusal, an early return, or a swallowed exception.
 3. **Check recent changes.** Diff what changed since it last worked — code,
    config, environment, dependencies. If the history is long, bisect it.
 4. **Map the consumers.** For a bug in a shared surface, list every caller and
@@ -43,7 +48,9 @@ Two laws govern everything below:
    until you reach the source. Fix the source, never the symptom.
 6. **Root-cause by hypothesis.** Form one falsifiable hypothesis. Find the ONE
    decisive probe that separates it from the alternatives, and run only that.
-   Do not fire the whole pipeline "to see what happens."
+   Do not fire the whole pipeline "to see what happens." Record the predicate,
+   result, revision or deployment identity, and evidence digest. Require evidence
+   at the producer/consumer boundary before assigning the cause.
 7. **Fix surgically, at the right seam.** Smallest change that resolves the
    root cause. Prefer the single shared source (one normalizer, one runner)
    over editing N call sites. Where possible make the fix inert on the working
@@ -77,9 +84,11 @@ Then tighten it: faster (cache setup, narrow the scope), sharper (assert the
 specific symptom, not "didn't crash"), deterministic (pin time, seed the RNG,
 freeze the network). A two-second deterministic loop is a superpower.
 
-For flaky bugs, chase a higher reproduction rate, not a clean repro: loop the
-trigger 100 times, add stress, narrow the timing windows. A 50% flake is
-debuggable; a 1% flake is not.
+For flaky bugs, chase a higher reproduction rate, not a clean repro. Choose a
+bounded sample from the observed rate, probe cost, and impact; record the seed,
+attempt limit, attempts run, failures, and elapsed time. Add stress or narrow the
+timing windows only inside that budget. A clean sample is evidence for that sample,
+not proof that an intermittent failure cannot occur.
 
 If you still cannot build a loop, stop and say so. List what you tried and ask
 your human for access, a captured artifact, or temporary instrumentation. Do
