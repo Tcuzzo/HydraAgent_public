@@ -58,10 +58,16 @@ each durable checkpoint with `python hooks/codex_stop_continuation.py bind-task-
 adapter is the callback owner. Rebind after recording real progress and cumulative
 usage, never from an inferred or reset counter.
 
-For adoption, [absorb](../absorb/SKILL.md) owns capability mapping and native
-integration. [rea-investigation](../rea-investigation/SKILL.md) supplies discovery
-or verification evidence when relevant; it returns to its caller without
-recursively starting Absorb. Ordinary source work uses source and tests directly.
+Before implementing any native or adopted MCP, SDK, skill, program, harness, agent,
+bot, or model extension, fill the single canonical
+[extension alignment contract](../absorb/references/extension-contract.md) inside
+this task packet. Native work uses the reference directly without entering prior-art
+discovery. For adoption, [absorb](../absorb/SKILL.md) owns capability mapping and
+native integration and reaches the same reference from its re-engineering-spec step.
+The contract adds no second workflow, registry, or ledger.
+[rea-investigation](../rea-investigation/SKILL.md) supplies discovery or verification
+evidence when relevant; it returns to its caller without recursively starting
+Absorb. Ordinary source work uses source and tests directly.
 
 ## Execute the bounded RED → GREEN loop
 

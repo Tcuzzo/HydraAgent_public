@@ -5,9 +5,9 @@ discover the skills offline. It is a selective downstream, not a byte-for-byte
 copy: documented standalone adaptations and Hydra-only public files are kept.
 
 - Upstream: https://github.com/Tcuzzo/backs-aios-skills
-- Pinned commit: 712a2539991821b201b2f662975ffeeca42bff6f
-- Pinned repository tree: 36c11134018412edfe9354f64c57faf882d2800a
-- Pinned `skills/` tree: af862506d35030d94216ecd7af047a9af9ac727c
+- Pinned commit: a9dc4c7c3f34a8100e40577be0241ab6b84537c3
+- Pinned repository tree: 55f3b55ca7bd15543561750728ea54e9aec084ba
+- Pinned `skills/` tree: 5875dca6ababa2968e7509737e837e07c8d4e413
 - Local-only addition: `hive-clone-boot/` (Hydra's public hive profiles; not in upstream).
 
 To refresh: compare the previous pin, the new upstream `skills/` tree and this
