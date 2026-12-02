@@ -8,8 +8,8 @@ linkify-it-py==2.2.0
 markdown-it-py==4.3.0
 mdit-py-plugins==0.7.0
 mdurl==0.1.2
-packaging==26.3
-platformdirs==4.14.8
+packaging==26.4
+platformdirs==4.14.9
 prompt_toolkit==3.0.53
 psutil==7.2.2
 pyfiglet==1.0.4
