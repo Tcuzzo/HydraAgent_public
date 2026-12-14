@@ -1,6 +1,7 @@
 """Machine review gate for Hydra worker job evidence."""
 from __future__ import annotations
 
+from collections import Counter
 import csv
 import json
 from pathlib import Path
@@ -10,6 +11,7 @@ from hydra.worker_jobs import WORKER_BATCH_RESULT_SCHEMA, WORKER_JOB_RESULT_SCHE
 
 
 WORKER_REVIEW_SCHEMA = "hydra.worker_review.v1"
+_OPTIONAL_MODES = frozenset({"optional", "no_checks", "no-checks"})
 
 
 class WorkerReviewError(Exception):
@@ -41,18 +43,199 @@ def render_worker_review_text(review: dict[str, Any]) -> str:
         f"subject: {review['subject']}",
         f"run_dir: {review['run_dir']}",
     ]
+    if "verification_mode" in review and "verification_status" in review:
+        lines.append(
+            f"verification: {review['verification_mode']}/{review['verification_status']}"
+        )
     failed = [check for check in review["checks"] if not check["passed"]]
     if failed:
         lines.append("failed_checks: " + ", ".join(check["name"] for check in failed))
     return "\n".join(lines) + "\n"
 
 
+def _normalize_command(command: Any) -> str:
+    if not isinstance(command, str):
+        return ""
+    return command.replace("\t", "    ").replace("\n", "\\n").strip()
+
+
+def _load_optional_json_object(path: Path) -> dict[str, Any]:
+    if not path.is_file():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise WorkerReviewError(f"invalid json artifact: {path}: {exc}") from exc
+    if not isinstance(data, dict):
+        raise WorkerReviewError(f"expected JSON object in {path}")
+    return data
+
+
+def _extract_expected_commands(job: dict[str, Any], result: dict[str, Any]) -> list[str]:
+    raw = job.get("verify_commands")
+    if raw is None:
+        raw = result.get("verify_commands")
+    if raw is None:
+        raw = result.get("expected_commands")
+    if not isinstance(raw, list):
+        return []
+    return [cmd.strip() for cmd in raw if isinstance(cmd, str) and cmd.strip()]
+
+
+def _is_explicit_optional(job: dict[str, Any], result: dict[str, Any]) -> bool:
+    for container in (job, result):
+        mode = container.get("verification_mode") or container.get("verification")
+        if isinstance(mode, str) and mode.strip().lower() in _OPTIONAL_MODES:
+            return True
+        if container.get("no_checks") is True:
+            return True
+        if container.get("verification_required") is False:
+            return True
+    return False
+
+
+def _missing_expected_commands(
+    expected_commands: list[str],
+    passed_rows: list[dict[str, Any]],
+) -> list[str]:
+    counts = Counter(_normalize_command(row.get("command", "")) for row in passed_rows)
+    missing: list[str] = []
+    for cmd in expected_commands:
+        key = _normalize_command(cmd)
+        if counts[key] > 0:
+            counts[key] -= 1
+        else:
+            missing.append(cmd)
+    return missing
+
+
+def _evaluate_verification(
+    *,
+    commands_path: Path,
+    commands: list[dict[str, Any]],
+    has_valid_header: bool,
+    expected_commands: list[str],
+    explicit_optional: bool,
+) -> dict[str, Any]:
+    mode = "optional" if (explicit_optional and not expected_commands) else "required"
+    failed_commands = [row for row in commands if row["exit_code"] != 0]
+    passed_rows = [
+        row
+        for row in commands
+        if row["exit_code"] == 0 and _normalize_command(row.get("command", ""))
+    ]
+
+    if failed_commands:
+        missing = _missing_expected_commands(expected_commands, passed_rows)
+        return {
+            "mode": mode,
+            "status": "failed",
+            "passed": False,
+            "expected_commands": expected_commands,
+            "recorded_commands": len(commands),
+            "failed_commands": len(failed_commands),
+            "missing_commands": missing,
+            "reason": f"{len(failed_commands)} failed of {len(commands)}",
+        }
+
+    if mode == "optional":
+        if not commands_path.is_file() or not passed_rows:
+            return {
+                "mode": "optional",
+                "status": "not_run",
+                "passed": True,
+                "expected_commands": [],
+                "recorded_commands": len(commands),
+                "failed_commands": 0,
+                "missing_commands": [],
+                "reason": "verification optional (no_checks): not_run",
+            }
+        return {
+            "mode": "optional",
+            "status": "passed",
+            "passed": True,
+            "expected_commands": [],
+            "recorded_commands": len(passed_rows),
+            "failed_commands": 0,
+            "missing_commands": [],
+            "reason": f"0 failed of {len(passed_rows)} (optional)",
+        }
+
+    if not commands_path.is_file():
+        return {
+            "mode": "required",
+            "status": "missing",
+            "passed": False,
+            "expected_commands": expected_commands,
+            "recorded_commands": 0,
+            "failed_commands": 0,
+            "missing_commands": list(expected_commands),
+            "reason": "missing commands.tsv (verification required)",
+        }
+
+    if not has_valid_header or not passed_rows:
+        return {
+            "mode": "required",
+            "status": "not_run",
+            "passed": False,
+            "expected_commands": expected_commands,
+            "recorded_commands": len(commands),
+            "failed_commands": 0,
+            "missing_commands": list(expected_commands),
+            "reason": "commands.tsv has no verification command receipts (verification required)",
+        }
+
+    if expected_commands:
+        missing = _missing_expected_commands(expected_commands, passed_rows)
+        if missing:
+            return {
+                "mode": "required",
+                "status": "incomplete",
+                "passed": False,
+                "expected_commands": expected_commands,
+                "recorded_commands": len(passed_rows),
+                "failed_commands": 0,
+                "missing_commands": missing,
+                "reason": f"incomplete verification: missing passing receipt for {', '.join(missing)}",
+            }
+        return {
+            "mode": "required",
+            "status": "passed",
+            "passed": True,
+            "expected_commands": expected_commands,
+            "recorded_commands": len(passed_rows),
+            "failed_commands": 0,
+            "missing_commands": [],
+            "reason": f"0 failed of {len(passed_rows)} ({len(expected_commands)} expected verified)",
+        }
+
+    return {
+        "mode": "required",
+        "status": "passed",
+        "passed": True,
+        "expected_commands": [],
+        "recorded_commands": len(passed_rows),
+        "failed_commands": 0,
+        "missing_commands": [],
+        "reason": f"0 failed of {len(passed_rows)}",
+    }
+
+
 def _review_job(root: Path, result: dict[str, Any]) -> dict[str, Any]:
     diff_path = root / "diff.patch"
     commands_path = root / "commands.tsv"
+    job = _load_optional_json_object(root / "job.json")
     diff_text = diff_path.read_text(encoding="utf-8") if diff_path.is_file() else ""
-    commands = _read_commands(commands_path)
-    failed_commands = [row for row in commands if row["exit_code"] != 0]
+    commands, has_valid_header = _read_commands_with_header(commands_path)
+    expected_commands = _extract_expected_commands(job, result)
+    explicit_optional = _is_explicit_optional(job, result)
+    verification = _evaluate_verification(
+        commands_path=commands_path,
+        commands=commands,
+        has_valid_header=has_valid_header,
+        expected_commands=expected_commands,
+        explicit_optional=explicit_optional,
+    )
     checks = [
         {
             "name": "result_status_passed",
@@ -61,8 +244,9 @@ def _review_job(root: Path, result: dict[str, Any]) -> dict[str, Any]:
         },
         {
             "name": "commands_green",
-            "passed": not failed_commands,
-            "detail": f"{len(failed_commands)} failed of {len(commands)}",
+            "passed": verification["passed"],
+            "status": verification["status"],
+            "detail": verification["reason"],
         },
         {
             "name": "diff_nonempty",
@@ -70,7 +254,7 @@ def _review_job(root: Path, result: dict[str, Any]) -> dict[str, Any]:
             "detail": str(diff_path),
         },
     ]
-    if result.get("status") != "passed" or failed_commands:
+    if result.get("status") != "passed" or not verification["passed"]:
         verdict = "rejected"
     elif not diff_text.strip():
         verdict = "needs-human"
@@ -81,6 +265,10 @@ def _review_job(root: Path, result: dict[str, Any]) -> dict[str, Any]:
         "subject": "job",
         "run_dir": str(root),
         "verdict": verdict,
+        "accepted": verdict == "accepted",
+        "verification_mode": verification["mode"],
+        "verification_status": verification["status"],
+        "verification": verification,
         "result_path": str(root / "result.json"),
         "diff_path": str(diff_path),
         "commands_path": str(commands_path),
@@ -120,29 +308,42 @@ def _review_batch(root: Path, result: dict[str, Any]) -> dict[str, Any]:
         "subject": "batch",
         "run_dir": str(root),
         "verdict": verdict,
+        "accepted": verdict == "accepted",
         "result_path": str(root / "result.json"),
         "checks": checks,
         "child_reviews": child_reviews,
     }
 
 
-def _read_commands(path: Path) -> list[dict[str, Any]]:
+def _read_commands_with_header(path: Path) -> tuple[list[dict[str, Any]], bool]:
     if not path.is_file():
-        return []
+        return [], False
     rows: list[dict[str, Any]] = []
     with path.open("r", encoding="utf-8", newline="") as f:
         reader = csv.DictReader(f, delimiter="\t")
+        fieldnames = {name.strip() for name in (reader.fieldnames or []) if isinstance(name, str)}
+        if not {"command", "exit_code"}.issubset(fieldnames):
+            return [], False
         for row in reader:
+            raw_command = row.get("command")
+            raw_exit = row.get("exit_code")
+            if not (raw_command or "").strip() and (raw_exit is None or not str(raw_exit).strip()):
+                continue
             try:
-                exit_code = int(row.get("exit_code", "1"))
+                exit_code = int(str(raw_exit).strip()) if raw_exit is not None else 1
             except ValueError:
                 exit_code = 1
             rows.append(
                 {
-                    "command": row.get("command", ""),
+                    "command": raw_command or "",
                     "exit_code": exit_code,
                     "duration_ms": row.get("duration_ms", ""),
                     "output": row.get("output", ""),
                 }
             )
+    return rows, True
+
+
+def _read_commands(path: Path) -> list[dict[str, Any]]:
+    rows, _ = _read_commands_with_header(path)
     return rows
