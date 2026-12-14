@@ -211,15 +211,22 @@ def _load_role_config(config_path: Path) -> dict:
     return data
 
 
-def provider_available(role: RoleSpec, *, env_dir: str | Path | None = None) -> tuple[bool, str]:
+def provider_available(
+    role: RoleSpec,
+    *,
+    env_dir: str | Path | None = None,
+    probe: bool = True,
+) -> tuple[bool, str]:
     if is_cli_transport(role.provider):
         # The CLI transport is callable iff its binary resolves; the CLI itself
         # reports a clear error at call time if the user has not signed in.
         return cli_transport_status()
     try:
-        client_cfg = resolve(role.provider, env_dir=env_dir)
+        client_cfg = resolve(role.provider, env_dir=env_dir, rung_model=probe)
     except ProviderError as e:
         return False, str(e)
+    if not probe:
+        return True, "configured"
     try:
         from hydra.providers import make_client
 

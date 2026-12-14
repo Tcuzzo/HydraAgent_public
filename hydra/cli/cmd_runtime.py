@@ -45,6 +45,12 @@ def register_runtime_commands(sub: argparse._SubParsersAction) -> None:
     )
     p_roles.add_argument("--config", default=None)
     p_roles.add_argument("--env-dir", default=None)
+    p_roles.add_argument(
+        "--probe",
+        action="store_true",
+        default=False,
+        help="probe each role's live provider model catalog over the network",
+    )
 
     p_declarative = sub.add_parser("declarative", help="inspect declarative runtime contracts")
     declarative_sub = p_declarative.add_subparsers(dest="declarative_cmd", required=True)
@@ -119,8 +125,8 @@ def _resolved_roles_or_exit(args: argparse.Namespace):
         return None
 
 
-def _print_role(role: RoleSpec, env_dir: str | None = None) -> None:
-    available, detail = provider_available(role, env_dir=env_dir)
+def _print_role(role: RoleSpec, env_dir: str | None = None, *, probe: bool = False) -> None:
+    available, detail = provider_available(role, env_dir=env_dir, probe=probe)
     state = "available" if available else "unavailable"
     # An unset route model is resolved at call time from the selected endpoint.
     # Print that plainly instead of a blank "model= " field.
@@ -135,9 +141,10 @@ def cmd_roles(args: argparse.Namespace) -> int:
     roles = _resolved_roles_or_exit(args)
     if roles is None:
         return 2
-    _print_role(roles.planner, args.env_dir)
-    _print_role(roles.doer, args.env_dir)
-    _print_role(roles.auditor, args.env_dir)
+    probe = bool(getattr(args, "probe", False))
+    _print_role(roles.planner, args.env_dir, probe=probe)
+    _print_role(roles.doer, args.env_dir, probe=probe)
+    _print_role(roles.auditor, args.env_dir, probe=probe)
     return 0
 
 
