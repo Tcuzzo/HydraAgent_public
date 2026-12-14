@@ -489,13 +489,14 @@ class OllamaClient:
                     if isinstance(n, str):
                         names.append(n)
                 return names
-            except LlmError:
-                # Local endpoint unavailable — surface LOUDLY, consistent with the
-                # cloud branch and the docstring ("On failure RAISES LlmError").
-                # Callers (provider_available, cmd_models) already wrap this in
-                # try/except and fail-open / print a clear error. Returning []
-                # silently (the old behavior) hid the failure and broke the
-                # documented contract.
+            except LlmError as exc:
+                # If the local host:port refused or timed out, nothing is
+                # listening there — fail immediately instead of stalling a
+                # second time on /v1/models (which doubles cold-probe latency
+                # on Windows loopback). Only fall through on HTTP errors (e.g.
+                # 404 from llama.cpp/vLLM) where a server IS listening.
+                if exc.kind in {"connection", "timeout"}:
+                    raise
                 pass  # llama.cpp/vLLM also run locally; try the standard catalog.
             except Exception as e:  # noqa: BLE001
                 # Wrap any non-transport failure (e.g. malformed payload shape)
