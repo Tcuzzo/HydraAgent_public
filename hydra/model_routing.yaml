@@ -1,0 +1,93 @@
+schema: hydra.model_routing.v2
+# SINGLE SOURCE OF TRUTH for Hydra's routing policy. Read by hydra/model_routing.py.
+#
+# This file names public routing roles. Provider endpoints and model choices come
+# from operator setup files or environment variables, never a separate controller.
+# HYDRA_PROVIDER selects the preferred configured provider. A role can override it
+# with HYDRA_<RUNG>_PROVIDER (for example HYDRA_PLAN_PROVIDER).
+# Local roles use only this machine's configured model endpoint.
+# Typed decision tiers below are served by configured local SDKs/models or an
+# explicitly configured direct cloud decision endpoint.
+reflex:
+  rung: reflex
+
+# Typed decision tiers. Rung names only; the ladder resolves each one at call time.
+decisions:
+  llm:
+    rung: llm_decision
+  vision:
+    rung: vision_decision
+  text:
+    rung: text_decision
+
+roster:
+  # Conversation brain: drives chat and calls tools.
+  - id: cloud-doer
+    rung: work
+    task: answer
+    role_tags: [chat, conversation, doer, moderate, intent]
+  # Strongest reasoning: work turns, audits, verify.
+  - id: cloud-planner
+    rung: plan
+    task: plan
+    role_tags: [planner, complex, critical, auditor, verifier, work]
+  # Coding / building.
+  - id: cloud-build
+    rung: build
+    task: code
+    role_tags: [cloud, code, build, agentic, verify]
+  # Operator-configured default; also the fallback tier between cloud
+  # failures and the local GPU.
+  - id: cloud-auto
+    rung: auto
+    task: default
+    role_tags: [free, cloud, fallback, chat, web-context]
+  # Independent grader: audits work it did not write (router task `grade`).
+  - id: cloud-grader
+    rung: auto
+    task: grade
+    role_tags: [auditor, grader, independent]
+  # This host's local GPU rung: reads, memory RAG, cheap parallel jobs, last resort.
+  - id: local-worker
+    rung: local_gpu
+    local: true
+    role_tags: [worker, local, router, read]
+
+# ── ROUTING RULES: role -> roster id, with a role-owned fallback ladder. ──
+routing:
+  chat_profiles:
+    auto:  cloud-doer
+    cloud: cloud-planner
+    local: local-worker
+  complexity:
+    simple:   local-worker  # simple reads use the local rung
+    moderate: cloud-doer
+    complex:  cloud-planner
+    critical: cloud-planner
+  roles:
+    router:   local-worker
+    worker:   local-worker
+    doer:     cloud-build
+    build:    cloud-build
+    coder:    cloud-build
+    planner:  cloud-planner
+    auditor:  cloud-planner
+    research: cloud-planner
+    reasoning: cloud-planner
+    web_context: cloud-planner
+    work:     cloud-planner
+    intent:   cloud-doer
+    independent_auditor: cloud-grader
+  verifier: cloud-planner
+  # Role-owned ordered fallbacks; every entry is a rung, resolved at call time.
+  fallbacks:
+    chat: [cloud-doer, cloud-auto]
+    doer: [cloud-build, cloud-doer, cloud-auto]
+    build: [cloud-build, cloud-doer, cloud-auto]
+    coder: [cloud-build, cloud-doer, cloud-auto]
+    planner: [cloud-planner, cloud-doer, cloud-auto]
+    reasoning: [cloud-planner, cloud-doer, cloud-auto]
+    auditor: [cloud-planner, cloud-build, cloud-doer]
+    independent_auditor: [cloud-grader, cloud-auto, cloud-doer]
+    research: [cloud-planner, cloud-doer]
+    web_context: [cloud-auto, cloud-planner]

@@ -1,0 +1,58 @@
+# Secrets / config — never commit
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+*.totp
+auth/
+
+# Runtime state / memory / logs (never ship operator state)
+*.jsonl
+*.log
+*.sqlite
+*.sqlite-*
+*.db
+.hydra/
+.hydra-memory/
+.hydra-sessions/
+# ship the declarative catalog under .hydraAgent/{tools,policies,skills,ux,playbooks};
+# ignore operator runtime state and the operator's local model config
+# (copy .hydraAgent/hydra.example.yaml). Loaders do not read hydra.local.yaml.
+.hydraAgent/memory/
+.hydraAgent/sessions/
+.hydraAgent/workspace/
+.hydraAgent/current_mission
+.hydraAgent/hydra.yaml
+/hydra.yaml
+current_mission
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+dist/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+# Training material and checkpoints may contain private repository information.
+training-data/
+checkpoints/
+*.safetensors
+*.cact
+*.pt
+*.pth
+.venv/
+venv/
+env/
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp

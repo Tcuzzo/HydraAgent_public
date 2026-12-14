@@ -1,0 +1,35 @@
+# Exact pins for every runtime dependency (direct + transitive).
+# Install with: pip install -e . -c constraints.txt
+# Regenerate: fresh venv -> pip install -e . -> pip freeze --exclude-editable
+attrs==26.1.0
+jsonschema==4.26.0
+jsonschema-specifications==2025.9.1
+linkify-it-py==2.2.0
+markdown-it-py==4.3.0
+mdit-py-plugins==0.7.0
+mdurl==0.1.2
+packaging==26.4
+platformdirs==4.14.9
+prompt_toolkit==3.0.53
+psutil==7.2.2
+pyfiglet==1.0.4
+Pygments==2.21.0
+PyYAML==6.0.4
+qrcode==8.2
+referencing==0.37.0
+rich==15.0.0
+rpds-py==2026.9.1
+textual==8.2.8
+typing_extensions==4.16.0
+uc-micro-py==2.0.0
+wcwidth==0.9.6
+
+# Test toolchain (installed by CI's test job:
+# `pip install -c constraints.txt pytest pytest-asyncio`). asyncio_mode="auto"
+# plus the shipped async tests require pytest-asyncio; pinned so CI is
+# reproducible and never RED on a missing plugin.
+iniconfig==2.3.1
+pluggy==1.7.0
+pytest==9.2.0
+pytest-asyncio==1.5.0
+ruff==0.15.2

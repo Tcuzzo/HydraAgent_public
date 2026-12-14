@@ -1,0 +1,105 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "hydraagent"
+version = "1.0.0"
+description = "Hydra — an autonomous coding and ops agent CLI"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT"
+license-files = ["LICENSE.md", "NOTICE.md"]
+dependencies = [
+  "jsonschema>=4.23",
+  "prompt_toolkit>=3.0.48",
+  "psutil>=6.0",
+  "pyfiglet>=1.0.2",
+  "qrcode>=8.0",
+  "rich>=13.9",
+  "textual>=1.0",
+  "pyyaml>=6.0.2",
+  "packaging>=24.0",
+]
+
+[project.optional-dependencies]
+mcp = ["mcp>=2.3.0,<3"]
+# Local prediction SDKs; weights are selected/downloaded separately.
+needle = ["cactus-needle>=3.2.0,<4"]
+laya = ["laya>=0.4.2,<0.6"]
+# Training stays local. Native Windows JAX uses CPU; CUDA JAX needs Linux/WSL.
+training = ["cactus-needle[train]>=3.2.0,<4", "laya>=0.4.2,<0.6"]
+# Persistent vector memory (hydra/unified_memory.py). The `sqlite-vec` wheel
+# provides the vec0 extension; PEP-668 environments that cannot install it
+# system-wide fall back to the pinned vendored vec0.so shipped at
+# hydra/_vendor/sqlite_vec/vec0.so (resolved automatically by
+# hydra.unified_memory.resolve_vec0_extension, override via HYDRA_VEC0_PATH).
+memory = [
+  "sqlite-vec>=0.1.9",
+]
+igpu = ["sentence-transformers[openvino]>=3.4,<7"]
+# Optional GPU telemetry backend.
+#   pynvml: GPU telemetry in hydra/host_telemetry.py (optional — skipped when absent).
+gateway = [
+  "pynvml>=11.5",
+]
+# Test suite. CI installs this extra before running pytest.
+#   pytest-asyncio: hydra/test_route_queue.py and hydra/test_gateway_e2e.py define
+#   `async def` tests, and [tool.pytest.ini_options] below sets asyncio_mode="auto".
+#   Without the plugin pytest cannot run them ("async def functions are not
+#   natively supported") and asyncio_mode is an unknown config option.
+test = [
+  # Distribution boundary tests build a wheel without build isolation.
+  "pip>=23",
+  "setuptools>=77",
+  "wheel",
+  "pytest>=8.0",
+  "pytest-asyncio>=0.24",
+  "ruff>=0.8",
+]
+dev = [
+  "pytest>=8.0",
+  "pytest-asyncio>=0.24",
+  "ruff>=0.8",
+]
+# Browser (skills/browser.py + skills/browse_agent.py). HydraAgent's OWN headless
+# browser: Playwright driving a system Chrome via executable_path (resolved by
+# skills.browser.resolve_chrome, override via HYDRA_CHROME_PATH). Playwright's
+# bundled Chromium does not build for very new OSes, so an existing
+# Chrome-for-Testing binary on the host is reused instead.
+browser = [
+  "playwright>=1.49",
+]
+
+[project.scripts]
+hydra = "hydra.__main__:main"
+
+[tool.setuptools]
+include-package-data = true
+
+[tool.setuptools.packages.find]
+include = ["hydra*", "gateways*", "skills*", "core*"]
+
+[tool.setuptools.package-data]
+# Ship config + skill data next to the code (the agent loads these by package path).
+"hydra" = ["**/*.yaml", "**/*.yml", "**/*.json", "**/*.md", "runtime_data/catalog/*/*.yaml", "_vendor/sqlite_vec/vec0.so"]
+"gateways" = ["**/*.yaml", "**/*.yml", "**/*.json", "**/*.md"]
+"skills" = ["**/*.md", "**/*.yaml", "**/*.yml", "**/*.json"]
+"core" = ["**/*.yaml", "**/*.yml", "**/*.json", "**/*.md"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+norecursedirs = [
+  ".git",
+  ".pytest_cache",
+  "__pycache__",
+  "worktrees",
+  "build",
+  "dist",
+]
+markers = [
+  "smoke: real bounded end-to-end smoke (opt-in via env, may hit external hosts)",
+  "network: test makes a real network call (skipped when host unreachable)",
+  "live: test hits a live local model/service (e.g. ollama on localhost)",
+  "reflex_bench: deterministic stub measurement of reflex loop counts",
+]
