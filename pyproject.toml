@@ -87,6 +87,12 @@ include = ["hydra*", "gateways*", "skills*", "core*"]
 "skills" = ["**/*.md", "**/*.yaml", "**/*.yml", "**/*.json"]
 "core" = ["**/*.yaml", "**/*.yml", "**/*.json", "**/*.md"]
 
+[tool.ruff.lint]
+# Name the rules here instead of inheriting Ruff's defaults, which change between
+# minor releases (0.16 went from 59 default rules to 413 and dropped 18 of the old
+# ones). Widen this list on purpose, never as a side effect of a version bump.
+select = ["E4", "E7", "E9", "F"]
+
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 norecursedirs = [
