@@ -246,12 +246,26 @@ def _build_bwrap_cmd(
     ro("/run/openssl", "/run/openssl")  # some distros put certs here
 
     # Hosted Python and virtual environments may live outside /usr (for example
-    # setup-python's tool cache). Expose only the active interpreter roots read
-    # only, so verifier subprocesses retain their installed dependencies.
-    for prefix in sorted({sys.prefix, sys.base_prefix}):
-        root = Path(prefix).resolve()
-        if root.is_dir() and root != Path(root.anchor) and not root.is_relative_to('/usr'):
-            ro(str(root))
+    # setup-python's tool cache or a symlinked virtualenv). Expose both the
+    # resolved target and the logical prefix read-only so sys.executable and
+    # its installed dependencies resolve cleanly inside the sandbox.
+    mounted: set[str] = set()
+    for raw_prefix in sorted({sys.prefix, sys.base_prefix}):
+        logical = Path(raw_prefix)
+        resolved = logical.resolve()
+        if not resolved.is_dir() or resolved == Path(resolved.anchor):
+            continue
+        if not resolved.is_relative_to('/usr') and str(resolved) not in mounted:
+            ro(str(resolved))
+            mounted.add(str(resolved))
+        if (
+            logical != resolved
+            and logical != Path(logical.anchor)
+            and not logical.is_relative_to('/usr')
+            and str(logical) not in mounted
+        ):
+            ro(str(resolved), str(logical))
+            mounted.add(str(logical))
 
     # Special filesystems
     bwrap.extend(["--proc", "/proc"])

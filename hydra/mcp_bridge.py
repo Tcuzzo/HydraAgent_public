@@ -94,12 +94,88 @@ def _http_client_options(server: dict) -> dict:
 
 
 @asynccontextmanager
+async def _legacy_stdio_client(params):
+    import sys as _sys
+    import anyio
+    from anyio.streams.text import TextReceiveStream
+    from mcp import types
+    from mcp.client.stdio import get_default_environment
+
+    read_stream_writer, read_stream = anyio.create_memory_object_stream(0)
+    write_stream, write_stream_reader = anyio.create_memory_object_stream(0)
+
+    process = await anyio.open_process(
+        [params.command, *params.args],
+        env=params.env if params.env is not None else get_default_environment(),
+        stderr=_sys.stderr,
+    )
+
+    async def stdout_reader():
+        assert process.stdout is not None
+        try:
+            async with read_stream_writer:
+                buffer = ''
+                async for chunk in TextReceiveStream(process.stdout):
+                    lines = (buffer + chunk).split('\n')
+                    buffer = lines.pop()
+                    for line in lines:
+                        try:
+                            message = types.JSONRPCMessage.model_validate_json(line)
+                        except Exception as exc:
+                            await read_stream_writer.send(exc)
+                            continue
+                        await read_stream_writer.send(message)
+        except anyio.ClosedResourceError:
+            await anyio.lowlevel.checkpoint()
+
+    async def stdin_writer():
+        assert process.stdin is not None
+        try:
+            async with write_stream_reader:
+                async for message in write_stream_reader:
+                    payload = message.model_dump_json(by_alias=True, exclude_none=True)
+                    await process.stdin.send((payload + '\n').encode())
+        except anyio.ClosedResourceError:
+            await anyio.lowlevel.checkpoint()
+
+    try:
+        async with anyio.create_task_group() as tg:
+            tg.start_soon(stdout_reader)
+            tg.start_soon(stdin_writer)
+            try:
+                yield read_stream, write_stream
+            finally:
+                tg.cancel_scope.cancel()
+    finally:
+        if process.returncode is None:
+            try:
+                process.terminate()
+            except ProcessLookupError:
+                pass
+            with anyio.CancelScope(shield=True):
+                with anyio.move_on_after(1.0):
+                    await process.wait()
+                if process.returncode is None:
+                    try:
+                        process.kill()
+                    except ProcessLookupError:
+                        pass
+                    await process.wait()
+        with anyio.CancelScope(shield=True):
+            await process.aclose()
+
+
+@asynccontextmanager
 async def connect(server: dict):
     try:
-        from mcp import Client, StdioServerParameters
+        import mcp
+        from mcp import StdioServerParameters
     except ImportError:
         raise RuntimeError('MCP support requires: pip install "hydraagent[mcp]"') from None
+    Client = getattr(mcp, 'Client', None)
     if 'url' in server:
+        if Client is None:
+            raise RuntimeError('MCP streamable HTTP support requires: pip install "hydraagent[mcp]"')
         import httpx2
         from mcp.client.streamable_http import streamable_http_client
         async with httpx2.AsyncClient(**_http_client_options(server)) as http:
@@ -109,18 +185,27 @@ async def connect(server: dict):
     else:
         env = {k: os.environ[v] for k, v in server.get('env', {}).items()}
         params = StdioServerParameters(command=server['command'], args=server.get('args', []), env=env)
-        async with Client(params, read_timeout_seconds=server['timeout']) as client:
-            yield client
+        if Client is not None:
+            async with Client(params, read_timeout_seconds=server['timeout']) as client:
+                yield client
+        else:
+            from mcp import ClientSession
+            async with _legacy_stdio_client(params) as (read, write):
+                async with ClientSession(read, write) as session:
+                    await session.initialize()
+                    yield session
 
 
 async def _list(client) -> list:
+    import inspect
+    accepts_cursor = 'cursor' in inspect.signature(client.list_tools).parameters
     tools, cursor, seen = [], None, set()
     for _ in range(16):
-        result = await client.list_tools(cursor=cursor)
+        result = await (client.list_tools(cursor=cursor) if accepts_cursor else client.list_tools())
         tools.extend(result.tools)
         if len(tools) > 512:
             raise ValueError('MCP catalog exceeds 512 tools')
-        cursor = result.next_cursor
+        cursor = getattr(result, 'next_cursor', getattr(result, 'nextCursor', None))
         if not cursor:
             return tools
         if cursor in seen:
@@ -130,6 +215,7 @@ async def _list(client) -> list:
 
 
 async def request(server: dict, tool: str | None = None, arguments: dict | None = None) -> dict:
+    import inspect
     from jsonschema import validate
     async with asyncio.timeout(server['timeout']):
         async with connect(server) as client:
@@ -140,8 +226,13 @@ async def request(server: dict, tool: str | None = None, arguments: dict | None 
                 selected = next((t for t in tools if t.name == tool), None)
                 if selected is None:
                     raise ValueError('unknown MCP tool')
-                validate(arguments or {}, selected.input_schema)
-                answer = await client.call_tool(tool, arguments or {}, read_timeout_seconds=server['timeout'])
+                schema = getattr(selected, 'input_schema', getattr(selected, 'inputSchema', {}))
+                validate(arguments or {}, schema)
+                call_params = inspect.signature(client.call_tool).parameters
+                if 'read_timeout_seconds' in call_params:
+                    answer = await client.call_tool(tool, arguments or {}, read_timeout_seconds=server['timeout'])
+                else:
+                    answer = await client.call_tool(tool, arguments or {})
                 result = answer.model_dump(mode='json', by_alias=True, exclude_none=True)
             if len(json.dumps(result).encode('utf-8')) > MAX_RESULT_BYTES:
                 raise ValueError('MCP result exceeds the 1 MiB application limit')

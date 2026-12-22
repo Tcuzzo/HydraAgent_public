@@ -2,8 +2,28 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 import json
 from pathlib import Path
+
+
+def _make_tool(Tool, *, name: str, description: str, schema: dict):
+    fields = getattr(Tool, 'model_fields', {})
+    if 'input_schema' in fields:
+        return Tool(name=name, description=description, input_schema=schema)
+    return Tool(name=name, description=description, inputSchema=schema)
+
+
+def _make_call_result(CallToolResult, TextContent, *, text: str, structured: object = None, is_error: bool = False):
+    fields = getattr(CallToolResult, 'model_fields', {})
+    kwargs: dict = {'content': [TextContent(type='text', text=text)]}
+    if 'structured_content' in fields and structured is not None:
+        kwargs['structured_content'] = structured
+    if 'is_error' in fields:
+        kwargs['is_error'] = is_error
+    else:
+        kwargs['isError'] = is_error
+    return CallToolResult(**kwargs)
 
 
 def create_server(root: Path, *, approval_policy: str = 'deny'):
@@ -18,32 +38,54 @@ def create_server(root: Path, *, approval_policy: str = 'deny'):
     # The readonly server does not expose browser actions or broad shell access.
     registry = {t.name: t for t in tools if approval_policy == 'allow' or t.name in READ_TOOLS}
 
-    async def listing(ctx, params):
-        rows = [Tool(name=t.name, description=t.description, input_schema=t.parameters) for t in registry.values()]
-        rows.append(Tool(name='hydra_specialists', description='List available public specialist profiles.', input_schema={'type': 'object', 'properties': {}, 'additionalProperties': False}))
-        return ListToolsResult(tools=rows)
+    def _build_tools():
+        rows = [_make_tool(Tool, name=t.name, description=t.description, schema=t.parameters) for t in registry.values()]
+        rows.append(_make_tool(Tool, name='hydra_specialists', description='List available public specialist profiles.', schema={'type': 'object', 'properties': {}, 'additionalProperties': False}))
+        return rows
 
-    async def calling(ctx, params):
+    async def _invoke_tool(name: str, arguments: dict | None):
         try:
-            arguments = params.arguments or {}
-            if params.name == 'hydra_specialists':
-                validate(arguments, {'type': 'object', 'properties': {}, 'additionalProperties': False})
+            args = arguments or {}
+            if name == 'hydra_specialists':
+                validate(args, {'type': 'object', 'properties': {}, 'additionalProperties': False})
                 result = {'specialists': catalog()}
             else:
-                tool = registry.get(params.name)
+                tool = registry.get(name)
                 if tool is None:
                     raise ValueError('unknown or unavailable tool')
-                validate(arguments, tool.parameters)
-                result = await asyncio.to_thread(tool.invoke, **arguments)
+                validate(args, tool.parameters)
+                result = await asyncio.to_thread(tool.invoke, **args)
             encoded = json.dumps(result, ensure_ascii=False)
             if len(encoded.encode('utf-8')) > 1024 * 1024:
                 raise ValueError('tool result exceeded 1 MiB')
             from hydra.tool_outcome import failed
-            return CallToolResult(content=[TextContent(type='text', text=encoded)], structured_content=result, is_error=failed(result))
+            return _make_call_result(CallToolResult, TextContent, text=encoded, structured=result, is_error=failed(result))
         except Exception as exc:
-            return CallToolResult(content=[TextContent(type='text', text=f'Hydra tool failed: {type(exc).__name__}')], is_error=True)
+            return _make_call_result(CallToolResult, TextContent, text=f'Hydra tool failed: {type(exc).__name__}', is_error=True)
 
-    return Server('Hydra', version='1.0.0', on_list_tools=listing, on_call_tool=calling)
+    async def listing(ctx, params):
+        return ListToolsResult(tools=_build_tools())
+
+    async def calling(ctx, params):
+        return await _invoke_tool(params.name, params.arguments)
+
+    init_params = inspect.signature(Server.__init__).parameters
+    if 'version' in init_params and 'on_list_tools' in init_params and 'on_call_tool' in init_params:
+        return Server('Hydra', version='1.0.0', on_list_tools=listing, on_call_tool=calling)
+
+    # Compatibility path for mcp<2.3 where Server(name) registers handlers via request_handlers.
+    from mcp.types import CallToolRequest, ListToolsRequest, ServerResult
+    server = Server('Hydra')
+
+    async def legacy_listing(_req):
+        return ServerResult(ListToolsResult(tools=_build_tools()))
+
+    async def legacy_calling(req):
+        return ServerResult(await _invoke_tool(req.params.name, req.params.arguments))
+
+    server.request_handlers[ListToolsRequest] = legacy_listing
+    server.request_handlers[CallToolRequest] = legacy_calling
+    return server
 
 
 def serve(root: Path, *, approval_policy: str = 'deny') -> None:

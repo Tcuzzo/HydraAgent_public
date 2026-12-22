@@ -63,6 +63,7 @@ def test_public_profile_pattern_detection(text, category):
 
 
 def test_streamable_http_round_trip(tmp_path):
+    pytest.importorskip('mcp.client.streamable_http')
     import socket
     import threading
     import uvicorn

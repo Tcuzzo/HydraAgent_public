@@ -71,5 +71,20 @@ if [ -n "$findings" ]; then
   exit 1
 fi
 
-echo "clean: no private LAN / topology host IPs in tracked files"
+# Generic operator-hostname and internal GPU node-id leak check (no real hostnames
+# embedded in this script; catches patterns such as <host>_4080 / <host>_4090 /
+# <host>_5070 or ALL-CAPS workstation names in hostname= / operator@ fixtures).
+node_id_findings="$(git grep -I -inEo '\b[a-z][a-z0-9-]*_(30[6-9]0|40[6-9]0|50[6-9]0)(ti|super)?\b' -- . || true)"
+hostname_findings="$(git grep -I -nEo '(hostname=["'\''][A-Z][A-Z0-9_-]{2,}["'\'']|operator@[A-Z][A-Z0-9_-]{2,})' -- . || true)"
+
+if [ -n "$node_id_findings" ] || [ -n "$hostname_findings" ]; then
+  echo "ERROR: operator hostname or internal GPU node-id literal(s) found in tracked files."
+  echo "Public repos must use generic lowercase placeholders instead of real host/node names."
+  echo
+  [ -n "$node_id_findings" ] && printf '%s\n' "$node_id_findings"
+  [ -n "$hostname_findings" ] && printf '%s\n' "$hostname_findings"
+  exit 1
+fi
+
+echo "clean: no private LAN / topology host IPs or operator host/node identifiers in tracked files"
 exit 0

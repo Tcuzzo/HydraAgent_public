@@ -96,6 +96,20 @@ def validate_plan(plan: dict) -> dict:
     return plan
 
 
+_PACKAGE_ROOT = str(Path(__file__).resolve().parent.parent)
+_WORKER_BOOTSTRAP = (
+    'import runpy, sys; '
+    'sys.path.insert(0, sys.argv.pop(1)); '
+    'runpy.run_module("hydra.team_worker", run_name="__main__", alter_sys=True)'
+)
+
+
+def _worker_command(packet: Path) -> list[str]:
+    # Keep -I so an untrusted workspace's cwd or PYTHONPATH can never shadow
+    # hydra, while injecting only this trusted package root for source checkouts.
+    return [sys.executable, '-I', '-c', _WORKER_BOOTSTRAP, _PACKAGE_ROOT, '--request', str(packet)]
+
+
 def run_team(plan: dict, *, root: Path, output_root: Path, approval_policy: str = 'ask', private_root: Path | None = None, env_dir: Path | None = None) -> dict:
     validate_plan(plan)
     root = canonical_path(root)
@@ -125,7 +139,7 @@ def run_team(plan: dict, *, root: Path, output_root: Path, approval_policy: str 
                    'env_dir': str(env_dir) if env_dir else None}
         packet = run_dir / f'{task["id"]}.request.json'
         packet.write_text(json.dumps(request, ensure_ascii=False), encoding='utf-8')
-        jobs.append(SubagentTask(id=task['id'], command=[sys.executable, '-I', '-m', 'hydra.team_worker', '--request', str(packet)],
+        jobs.append(SubagentTask(id=task['id'], command=_worker_command(packet),
                                  cwd=str(root), timeout_seconds=plan.get('timeout_seconds', 300), depends_on=task.get('depends_on', [])))
     report = dispatch_graph(jobs, max_concurrency=plan.get('max_concurrency', 2))
     outcomes = []
