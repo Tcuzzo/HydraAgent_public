@@ -1,15 +1,24 @@
-# Hydra
+<p align="center">
+  <img src="assets/hydra-hero-banner.png" alt="HydraAgent — Sovereign Terminal Coding Agent by CuzzoTheBot" width="100%" />
+</p>
 
-[![Buy Me A Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-cuzzothubot-ffdd00?style=flat&logo=buy-me-a-coffee&logoColor=black)](https://buymeacoffee.com/cuzzothubot)
+# HydraAgent
 
-**Turn a task into working code, with the models you choose.**
+[![Buy Me A Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-cuzzothubot-ffdd00?style=flat&logo=buy-me-a-coffee&logoColor=black)](https://buymeacoffee.com/cuzzothubot) [![License: MIT](https://img.shields.io/badge/License-MIT-00d4ff.svg)](LICENSE.md) [![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776ab.svg)](pyproject.toml) [![Showcase](https://img.shields.io/badge/Website-tcuzzo.github.io-111318.svg)](https://tcuzzo.github.io/hydra/)
 
-Hydra is a coding agent for your terminal. Give it a repository and a goal. It can read the tree, edit files, run commands you approve, and keep notes for later sessions. Run a model on your own machine, send work to a service you configure, or use both.
+**Sovereign local-first AI engineering workbench—interactive Textual TUI, multi-role specialist teams, Reflex Seam + post-edit gauntlet, persistent vector memory, MCP, and sandboxed execution, with the models you choose.**
+
+HydraAgent is a complete, MIT-licensed engineering runtime built by **Truitt J. Cousin (“CuzzoTheBot”)**. Launch the interactive **Textual TUI** (`hydra`) or drive it from the CLI/Telegram: coordinate **Planner → Doer → Auditor** roles and bounded **Specialist Teams**, run **Needle** tool selection & **Laya/Jev** typed decisions across local Ollama + cloud providers, verify every edit with the **Reflex Gauntlet** (sniper tests + lint + fast mutation checks), distill project lessons into **Unified Persistent Vector Memory**, and lock down execution with strict `--approval-policy deny`, real file undo, and Linux Bubblewrap / rootless container sandboxes.
+
+> **Free & Open-Source On-Ramp · Custom Models & Partnerships**
+> HydraAgent Public is a genuinely complete, standalone MIT-licensed tool—zero lock-in, zero hidden cloud accounts, zero telemetry. The separate private BACKS runtime is in active development and is not offered for sale. For research partnerships, guided setup, or inquiries about proprietary custom-trained specialist models (**Dory** & **Ornith**), reach out via [tcuzzo.github.io/#partnerships](https://tcuzzo.github.io/#partnerships) or [LinkedIn](https://www.linkedin.com/in/truitt-cousin-98153b375/).
+
+| Path | What’s Included | Access |
+|---|---|---|
+| **HydraAgent Public (Free · MIT)** | Standalone terminal agent, local Ollama + cloud routing, optional local embeddings (`needle`) & typed decisions (`laya` / OpenRouter `Jev`), strict `--approval-policy deny`, real file undo, Linux Bubblewrap sandbox, 4,100+ verified tests | `pipx install git+https://github.com/Tcuzzo/HydraAgent_public.git` |
+| **Custom Models & Partnerships** | Proprietary custom-trained specialist model inquiries (**Dory** & **Ornith**), replication, and research partnerships | [Inquire at tcuzzo.github.io/#partnerships](https://tcuzzo.github.io/#partnerships) |
 
 **Created by Cuzzo (Tcuzzo) with BACKS AIOS.** Models and coding assistants are tools used within AIOS. [Project and skill credits](PROVENANCE.md#project-and-tool-credit).
-
-Python 3.11+ · Linux, macOS, Windows · [MIT](LICENSE.md)
-
 
 > **True-Black Showcase:** [`docs/4K_BLACK_SHOWCASE.html`](docs/4K_BLACK_SHOWCASE.html) · **VM verification:** [real-model run and receipts](https://github.com/Tcuzzo/HydraAgent_public/actions/runs/45879019418) · **Docs:** [tcuzzo.github.io/hydra](https://tcuzzo.github.io/hydra/)
 
