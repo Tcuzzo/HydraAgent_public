@@ -1,5 +1,7 @@
 # Hydra
 
+[![Buy Me A Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-cuzzothubot-ffdd00?style=flat&logo=buy-me-a-coffee&logoColor=black)](https://buymeacoffee.com/cuzzothubot)
+
 **Turn a task into working code, with the models you choose.**
 
 Hydra is a coding agent for your terminal. Give it a repository and a goal. It can read the tree, edit files, run commands you approve, and keep notes for later sessions. Run a model on your own machine, send work to a service you configure, or use both.
