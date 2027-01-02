@@ -22,6 +22,14 @@ HydraAgent is a complete, MIT-licensed engineering runtime built by **Truitt J. 
 
 > **True-Black Showcase:** [`docs/4K_BLACK_SHOWCASE.html`](docs/4K_BLACK_SHOWCASE.html) · **VM verification:** [real-model run and receipts](https://github.com/Tcuzzo/HydraAgent_public/actions/runs/45879019418) · **Docs:** [tcuzzo.github.io/hydra](https://tcuzzo.github.io/hydra/)
 
+## Interactive Textual TUI
+
+Launch `hydra` in any project directory to open the full dual-model terminal workbench (chat + work model indicator, slash commands, approval gates, and live iteration counter):
+
+<p align="center">
+  <img src="assets/hydra-tui-preview.svg" alt="HydraAgent Interactive Textual TUI Workbench" width="100%" />
+</p>
+
 ## VM Verification & True-Black Showcase
 
 - **Real-model VM check:** [the November 26, 2026 run](https://github.com/Tcuzzo/HydraAgent_public/actions/runs/45879019418) installed a wheel at revision `dd86bbbf440a50c35d6c0e1be5d9501868340bd1`, used Qwen3 4B to write and read one file, and verified undo from a separate CLI process. Its downloadable receipts bind the model, package hashes, tool results, and file bytes. This is one task with reflex disabled, not a System 1 benchmark.
