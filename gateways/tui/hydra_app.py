@@ -61,13 +61,37 @@ from hydra.work_executor import (
 from gateways.tui.auth_commands import parse_auth_command
 
 
+_SLASH_HINTS: tuple[tuple[str, str], ...] = (
+    ("/plan", "toggle or update live bottom plan steps"),
+    ("/help", "show commands and keyboard shortcuts"),
+    ("/clear", "clear chat scrollback"),
+    ("/audit", "run workspace security & code audit"),
+    ("/capabilities", "inspect loaded tools & runtime capabilities"),
+    ("/skills", "list and inspect installed skills"),
+    ("/root", "show or change active workspace root"),
+    ("/local", "switch to local model profile"),
+    ("/cloud", "switch to cloud model profile"),
+    ("/status", "inspect approval & YOLO authority mode"),
+    ("/live", "run live-research turn with citations"),
+    ("/restart", "cleanly restart Hydra TUI"),
+)
+
+
+def _match_slash_hints(prefix: str) -> list[tuple[str, str]]:
+    """Return matching slash commands for a typed `/` prefix."""
+    token = prefix.strip().split()[0].lower() if prefix.strip() else ""
+    if not token.startswith("/"):
+        return []
+    return [item for item in _SLASH_HINTS if item[0].startswith(token)]
+
+
 class ChatInput(TextArea):
     """The operator's multiline chat box.
 
     Enter SUBMITS the whole buffer (posts ``ChatInput.Submitted``); Shift+Enter inserts a
     NEWLINE without submitting. Ctrl+J is a newline fallback for terminals that don't send
-    a distinct shift+enter (no Kitty keyboard protocol). All other keys keep normal
-    TextArea editing.
+    a distinct shift+enter (no Kitty keyboard protocol). Up/Down cycles command history on
+    single-line buffers, and Tab autocompletes slash commands.
     """
 
     class Submitted(Message):
@@ -77,6 +101,24 @@ class ChatInput(TextArea):
             self.value = value
             super().__init__()
 
+    def __init__(self, *args, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        self._history: list[str] = []
+        self._history_idx: int | None = None
+        self._draft_buffer: str = ""
+        self._tab_matches: list[str] = []
+        self._tab_idx: int = 0
+
+    def record_history(self, text: str) -> None:
+        """Record a non-empty submitted entry for Up/Down history cycling."""
+        cleaned = text.strip()
+        if cleaned and (not self._history or self._history[-1] != cleaned):
+            self._history.append(cleaned)
+        self._history_idx = None
+        self._draft_buffer = ""
+        self._tab_matches = []
+        self._tab_idx = 0
+
     @property
     def value(self) -> str:
         """Alias for ``self.text`` — lets tests set widget content via ``widget.value = ...``."""
@@ -85,6 +127,44 @@ class ChatInput(TextArea):
     @value.setter
     def value(self, text: str) -> None:
         self.text = text
+
+    def _complete_slash(self) -> bool:
+        raw = self.text.strip()
+        if not raw.startswith("/") or "\n" in self.text:
+            return False
+        if not self._tab_matches or raw not in self._tab_matches:
+            matches = [cmd for cmd, _ in _match_slash_hints(raw)]
+            if not matches:
+                return False
+            self._tab_matches = matches
+            self._tab_idx = 0
+        else:
+            self._tab_idx = (self._tab_idx + 1) % len(self._tab_matches)
+        self.text = self._tab_matches[self._tab_idx]
+        self.move_cursor((0, len(self.text)))
+        return True
+
+    def _cycle_history(self, direction: int) -> bool:
+        if not self._history or "\n" in self.text:
+            return False
+        if direction < 0:
+            if self._history_idx is None:
+                self._draft_buffer = self.text
+                self._history_idx = len(self._history) - 1
+            elif self._history_idx > 0:
+                self._history_idx -= 1
+            self.text = self._history[self._history_idx]
+        else:
+            if self._history_idx is None:
+                return False
+            if self._history_idx < len(self._history) - 1:
+                self._history_idx += 1
+                self.text = self._history[self._history_idx]
+            else:
+                self._history_idx = None
+                self.text = self._draft_buffer
+        self.move_cursor((0, len(self.text)))
+        return True
 
     async def _on_key(self, event: events.Key) -> None:
         if event.key == "enter":
@@ -97,6 +177,19 @@ class ChatInput(TextArea):
             event.prevent_default()
             self.insert("\n")
             return
+        if event.key == "tab" and self._complete_slash():
+            event.stop()
+            event.prevent_default()
+            return
+        if event.key == "up" and self._cycle_history(-1):
+            event.stop()
+            event.prevent_default()
+            return
+        if event.key == "down" and self._cycle_history(1):
+            event.stop()
+            event.prevent_default()
+            return
+        self._tab_matches = []
         await super()._on_key(event)
 
 
@@ -123,55 +216,69 @@ def _reexec_hydra() -> None:
 
 CSS = """
 Screen {
-    background: #0a0612;
-    color: #e8eaf6;
+    background: #000000;
+    color: #e8eef5;
     layout: vertical;
     overflow: hidden;  /* Prevent page-level scrolling */
 }
 
 #header-band {
     height: 10;
-    background: #0a0612;
-    border-bottom: heavy #ff2d95;
+    background: #000000;
+    border-bottom: solid #1e2a3a;
     padding: 0 1;
 }
 Screen.compact #header-band {
     height: 1;
 }
 
-/* Chat fills all available space between header and input */
+/* Chat fills all available space between header and bottom dock */
 #chat-stream {
     height: 1fr;
-    background: #0a0612;
-    color: #f0eaff;
+    background: #000000;
+    color: #e8eef5;
     overflow-y: auto;  /* Only vertical scroll, contained within chat area */
     scrollbar-gutter: stable;
-    scrollbar-color: #ff2d95 #1a0f2e;
-    scrollbar-color-hover: #00e5ff #1a0f2e;
-    scrollbar-color-active: #00e5ff #1a0f2e;
+    scrollbar-color: #00e5ff #0c1018;
+    scrollbar-color-hover: #00ff88 #0c1018;
+    scrollbar-color-active: #00ff88 #0c1018;
     border: none;
     padding: 1 2;
 }
 
+/* Compact live plan strip docked directly above the composer */
+#plan-bar {
+    display: none;
+    height: auto;
+    max-height: 4;
+    background: #070b12;
+    color: #c8d4e6;
+    border-top: solid #1e2a3a;
+    padding: 0 2;
+}
+#plan-bar.visible {
+    display: block;
+}
+
 #input-row {
     height: 3;
-    background: #110a26;
+    background: #090d14;
     padding: 0 1;
-    border-top: solid #ff2d95;
+    border-top: solid #1e2a3a;
 }
 
 #input-prompt {
     width: 19;
     color: #00e5ff;
     text-style: bold;
-    background: #110a26;
+    background: #090d14;
     padding: 1 0 0 1;
 }
 
 #operator-input {
-    background: #1a0f2e;
+    background: #0f1520;
     color: #ffffff;
-    border: tall #ff2d95;
+    border: tall #1e2a3a;
     height: 3;
     margin: 0 1 0 0;       /* gap before SEND → a clear right boundary */
     scrollbar-size: 1 1;
@@ -184,9 +291,9 @@ Screen.compact #header-band {
 /* Masked 6-digit code field — hidden until YOLO code entry swaps it in. */
 #code-input {
     display: none;
-    background: #1a0f2e;
+    background: #0f1520;
     color: #00e5ff;
-    border: tall #ff2d95;
+    border: tall #ffd166;
     height: 3;
     margin: 0 1 0 0;
 }
@@ -200,11 +307,17 @@ Screen.compact #header-band {
 }
 
 #stat-bar {
-    height: 2;
-    background: #110a26;
-    color: #b8a4d0;
+    height: 1;
+    background: #070b12;
+    color: #a6b4c8;
     padding: 0 1;
-    border-top: solid #4a3a6e;
+}
+
+#hint-bar {
+    height: 1;
+    background: #000000;
+    color: #7c8ba1;
+    padding: 0 1;
 }
 """
 
@@ -314,42 +427,88 @@ def _build_stat_bar(
     mode: str,
     live: bool,
 ) -> Text:
-    """Render the single-line stat / key-hint bar shown above the input row."""
+    """Render the clean single-line telemetry/status strip below the input."""
     text = Text()
-
-    # Key hints (left)
-    text.append(" /help", style="bold #00e5ff")
-    text.append("  /clear", style="bold #00e5ff")
-    text.append("  /audit", style="bold #00e5ff")
-    text.append("  /capabilities", style="bold #00e5ff")
-    text.append("  /skills", style="bold #00e5ff")
-    text.append("  /restart", style="bold #00e5ff")
-    text.append("   │   ", style="dim #5a5070")
-
-    # Runtime stats
-    if tokens:
-        text.append("🧠 ", style="")
-        text.append(tokens, style="bold #ffffff")
-        text.append("  ", style="")
-    text.append("⚡ ", style="")
-    text.append(f"iter:{iterations}", style="bold #ffffff")
-    text.append("  ", style="")
-    text.append("🛠 ", style="")
-    text.append(str(tools), style="bold #ffffff")
-    text.append("   │   ", style="dim #5a5070")
-
-    # Identity (right side feel)
-    text.append("🐉 ", style="")
-    text.append(model, style="bold #ff2d95")
-    text.append("  📡 ", style="")
-    text.append(provider, style="bold #00e5ff")
-    text.append("  🔐 ", style="")
-    text.append(mode, style="bold #ffd966")
-    text.append("   │   ", style="dim #5a5070")
     if live:
-        text.append("● LIVE", style="bold #00ff66 blink")
+        text.append(" ● LIVE ", style="bold #00ff88")
     else:
-        text.append("○ idle", style="dim #6e63e3")
+        text.append(" ○ READY ", style="bold #00e5ff")
+    text.append("│ ", style="dim #334155")
+    text.append(model, style="bold #e8eef5")
+    text.append(f" @{provider}", style="#00e5ff")
+    text.append("  │  ", style="dim #334155")
+    text.append(f"iter:{iterations}", style="bold #cbd5e1")
+    text.append(f"  tools:{tools}", style="#94a3b8")
+    if tokens:
+        text.append(f"  ctx:{tokens}", style="#94a3b8")
+    text.append("  │  ", style="dim #334155")
+    text.append(f"mode:{mode}", style="bold #ffd166")
+    return text
+
+
+def _build_plan_bar(steps: list[tuple[str, str]]) -> Text:
+    """Render the compact bottom plan checklist strip."""
+    text = Text()
+    done_n = sum(1 for st, _ in steps if st == "done")
+    text.append(f" PLAN ({done_n}/{len(steps)})  ", style="bold #00e5ff")
+    icons = {"done": ("✓", "#00ff88"), "active": ("▶", "#ffd166"), "pending": ("○", "#64748b")}
+    for idx, (status, title) in enumerate(steps[:4], start=1):
+        glyph, color = icons.get(status, ("○", "#64748b"))
+        text.append(f"{glyph} {idx}. {title}   ", style=color)
+    if len(steps) > 4:
+        text.append(f"+{len(steps) - 4} more", style="dim #64748b")
+    return text
+
+
+def _build_hint_bar(
+    *,
+    draft: str,
+    live: bool,
+    awaiting_code: bool,
+    has_plan: bool,
+) -> Text:
+    """Render real, context-aware bottom keyboard & slash-command hints."""
+    text = Text()
+    if awaiting_code:
+        text.append(" 6-digit code", style="bold #ffd166")
+        text.append(" · ", style="dim #334155")
+        text.append("Enter", style="bold #00e5ff")
+        text.append(" unlock · ", style="#7c8ba1")
+        text.append("Esc", style="bold #00e5ff")
+        text.append(" cancel", style="#7c8ba1")
+        return text
+    if live:
+        text.append(" ● working", style="bold #00ff88")
+        text.append(" · streaming model & tool output · ", style="#7c8ba1")
+        text.append("Ctrl+C", style="bold #ffd166")
+        text.append(" interrupt", style="#7c8ba1")
+        return text
+    matches = _match_slash_hints(draft)
+    if matches:
+        text.append(" Tab", style="bold #00e5ff")
+        text.append(" complete: ", style="#7c8ba1")
+        for idx, (cmd, desc) in enumerate(matches[:3]):
+            if idx:
+                text.append("  ·  ", style="dim #334155")
+            text.append(cmd, style="bold #e8eef5")
+            text.append(f" {desc}", style="#7c8ba1")
+        return text
+    hints = [
+        ("Enter", "send"),
+        ("Shift+Enter", "newline"),
+        ("Tab", "complete /cmd"),
+        ("↑↓", "history"),
+        ("/plan", "hide plan" if has_plan else "plan bar"),
+        ("/audit", "audit"),
+        ("/skills", "skills"),
+        ("/help", "all cmds"),
+        ("Ctrl+C", "quit"),
+    ]
+    for idx, (key, label) in enumerate(hints):
+        if idx:
+            text.append(" · ", style="dim #334155")
+        text.append(f" {key}" if idx == 0 else key, style="bold #00e5ff")
+        text.append(f" {label}", style="#7c8ba1")
     return text
 
 
@@ -539,6 +698,10 @@ class HydraApp(App[int]):
         self._stat_tools = 0
         self._stat_live = False
         self._tools_used_this_turn = 0
+        # Live bottom plan checklist: list of (status, title) tuples where
+        # status is one of "pending", "active", "done".
+        self._plan_steps: list[tuple[str, str]] = []
+        self._plan_visible: bool = False
         # Dragon animation frame counter (tick'd by set_interval in on_mount)
         self._dragon_frame = 0
         # Dragon visual mode — the seam between "agent is idle" and "agent is
@@ -597,7 +760,10 @@ class HydraApp(App[int]):
         chat.can_focus = False  # Don't steal focus from input, but still allow scroll
         yield chat
 
-        # Input row — locked into the lower band. The compact stat strip stays below it.
+        # Compact live plan strip docked above input (hidden until active).
+        yield Static("", id="plan-bar")
+
+        # Input row — locked into the lower band. Stat + context-aware hint bars sit below.
         with Horizontal(id="input-row"):
             yield Static(
                 f"HYDRA \\[{self.operator_label}] »",
@@ -613,8 +779,9 @@ class HydraApp(App[int]):
             yield Input(password=True, id="code-input")
             yield Static("⮕ SEND", id="send-hint")
 
-        # Stat bar — compact notes under the input; never a large spacer.
+        # Telemetry bar + real context-aware bottom hints.
         yield Static(self._render_stat_bar(), id="stat-bar")
+        yield Static(self._render_hint_bar(""), id="hint-bar")
 
     async def on_mount(self) -> None:
         self._install_approval_prompt()
@@ -660,9 +827,13 @@ class HydraApp(App[int]):
         """Operator pressed Enter in the multiline chat box."""
         text = event.value.strip()
         try:
-            self.query_one("#operator-input", ChatInput).text = ""
+            box = self.query_one("#operator-input", ChatInput)
+            if text:
+                box.record_history(text)
+            box.text = ""
         except (NoMatches, ScreenStackError):
             pass
+        self._update_hint_bar("")
         if text:
             await self._process_submitted(text)
 
@@ -698,6 +869,9 @@ class HydraApp(App[int]):
             return
         if text == "/clear":
             self.action_clear_runtime()
+            return
+        if text == "/plan" or text.lower().startswith("/plan "):
+            self._handle_plan_command(text)
             return
         if text == "/restart":
             self._do_restart()
@@ -1069,11 +1243,85 @@ class HydraApp(App[int]):
             live=self._stat_live,
         )
 
+    def _render_hint_bar(self, draft: str = "") -> Text:
+        """Build the context-aware bottom hint strip."""
+        return _build_hint_bar(
+            draft=draft,
+            live=self._stat_live,
+            awaiting_code=self._awaiting_yolo_code,
+            has_plan=self._plan_visible and bool(self._plan_steps),
+        )
+
+    def _update_hint_bar(self, draft: str | None = None) -> None:
+        if draft is None:
+            try:
+                draft = self.query_one("#operator-input", ChatInput).text
+            except (NoMatches, ScreenStackError):
+                draft = ""
+        try:
+            self.query_one("#hint-bar", Static).update(self._render_hint_bar(draft))
+        except (NoMatches, ScreenStackError):
+            pass
+
+    def set_plan_steps(self, steps: list[tuple[str, str]], *, visible: bool = True) -> None:
+        """Update the live bottom plan checklist strip."""
+        self._plan_steps = list(steps)
+        self._plan_visible = bool(visible and self._plan_steps)
+        try:
+            bar = self.query_one("#plan-bar", Static)
+            if self._plan_visible:
+                bar.update(_build_plan_bar(self._plan_steps))
+                bar.add_class("visible")
+            else:
+                bar.update("")
+                bar.remove_class("visible")
+        except (NoMatches, ScreenStackError):
+            pass
+        self._update_hint_bar()
+
+    def _handle_plan_command(self, text: str) -> None:
+        """Handle /plan [add <step> | done <n> | clear] for the bottom plan strip."""
+        parts = text.strip().split(maxsplit=2)
+        if len(parts) == 1:
+            if not self._plan_steps:
+                self._post_log(
+                    "[dim]plan empty — use /plan add <step>, /plan done <n>, or /plan clear[/dim]"
+                )
+                return
+            self.set_plan_steps(self._plan_steps, visible=not self._plan_visible)
+            return
+        sub = parts[1].lower()
+        arg = parts[2].strip() if len(parts) > 2 else ""
+        if sub == "clear":
+            self.set_plan_steps([], visible=False)
+            self._post_log("[dim]plan cleared[/dim]")
+        elif sub == "add" and arg:
+            status = "active" if not any(s == "active" for s, _ in self._plan_steps) else "pending"
+            self.set_plan_steps(self._plan_steps + [(status, arg)], visible=True)
+        elif sub == "done" and arg.isdigit():
+            idx = int(arg) - 1
+            if 0 <= idx < len(self._plan_steps):
+                updated = list(self._plan_steps)
+                updated[idx] = ("done", updated[idx][1])
+                for i, (st, title) in enumerate(updated):
+                    if st == "pending":
+                        updated[i] = ("active", title)
+                        break
+                self.set_plan_steps(updated, visible=True)
+        else:
+            self._post_log("[yellow]usage: /plan [add <step> | done <n> | clear][/yellow]")
+
+    def on_text_area_changed(self, event: TextArea.Changed) -> None:
+        """Keep the bottom hint bar live-synced with whatever the operator types."""
+        if getattr(event.text_area, "id", None) == "operator-input":
+            self._update_hint_bar(event.text_area.text)
+
     def _update_stat_bar(self) -> None:
         try:
             self.query_one("#stat-bar", Static).update(self._render_stat_bar())
         except (NoMatches, ScreenStackError):
             pass
+        self._update_hint_bar()
 
     def _post_chat_line(self, role: str, content: str) -> None:
         """Write a user/hydra/system turn into the single chat scrollback."""
